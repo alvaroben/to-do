@@ -105,6 +105,18 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
 .btn.sec { background: var(--surface); color: var(--ink); border-color: var(--line-strong); font-weight: 500; }
 .btn.sec:hover { background: var(--col); }
 .ctl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.multi { position: relative; }
+.multi-btn { height: 32px; min-width: 120px; max-width: 230px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); padding: 0 28px 0 10px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); position: relative; }
+.multi-btn::after { content: ''; position: absolute; right: 11px; top: 50%; width: 6px; height: 6px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-70%) rotate(45deg); }
+.multi-btn.activo { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.multi-pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 35; width: 260px; max-width: calc(100vw - 32px); max-height: 340px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-pop); padding: 6px; }
+.multi-pop label { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--ink); font-size: 13px; cursor: pointer; }
+.multi-pop label:hover { background: var(--col); }
+.multi-pop input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex: none; }
+.multi-pop .sep { border-top: 1px solid var(--line); margin: 4px 0; }
+.multi-pie { display: flex; justify-content: space-between; border-top: 1px solid var(--line); margin-top: 6px; padding: 6px 4px 2px; }
+.multi-pie button { border: 0; background: none; color: var(--accent); font-size: 13px; padding: 2px 4px; }
+.multi-pie button:disabled { color: var(--muted); cursor: default; }
 .ctl select, .buscar input { height: 32px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); padding: 0 8px; max-width: 190px; }
 .buscar { position: relative; flex: 1 1 200px; max-width: 320px; }
 .buscar input { width: 100%; max-width: none; padding-left: 30px; }
@@ -298,7 +310,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     </div>
     <span class="guardado" id="guardado" role="status" aria-live="polite"></span>
     <button type="button" class="btn-top" id="eq-abrir" title="Agregar o quitar personas que pueden ser responsables">Equipo</button>
-    <button type="button" class="btn-top" id="reporte" title="Descarga un Excel con el resumen de avance y el detalle de tareas">Reporte Excel</button>
+    <button type="button" class="btn-top" id="reporte" title="Descarga un Excel con el resumen de avance y el detalle de las tareas que muestran los filtros">Reporte Excel</button>
     <button type="button" class="btn-top" id="tema">Modo oscuro</button>
   </div>
 </header>
@@ -330,7 +342,10 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
         <input id="f-q" type="search" placeholder="Buscar tarea, proyecto o persona" autocomplete="off">
       </label>
-      <label class="ctl">Responsable <select id="f-resp"></select></label>
+      <div class="ctl multi" id="f-resp-w"><span id="f-resp-rot">Responsable</span>
+        <button type="button" class="multi-btn" id="f-resp" aria-haspopup="true" aria-expanded="false" aria-controls="f-resp-pop" aria-labelledby="f-resp-rot f-resp">Todos</button>
+        <div class="multi-pop" id="f-resp-pop" role="group" aria-label="Filtrar por responsable" hidden></div>
+      </div>
       <label class="ctl">Proyecto <select id="f-proy"></select></label>
       <label class="ctl">Orden
         <select id="f-orden">
@@ -458,7 +473,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
   /* ================== Estado ================== */
   var tareas = [];
   var equipo = [];              // personas guardadas en el servidor: [{ id, nombre }]
-  var ui = { vista: 'tablero', q: '', resp: '', proy: '', venc: false, orden: 'manual', plegado: { hecho: true } };
+  var ui = { vista: 'tablero', q: '', resp: [], proy: '', venc: false, orden: 'manual', plegado: { hecho: true } };
   var abierta = null;           // id de la tarea abierta en el panel
   var conectado = false;        // true cuando se cargó correctamente desde la base de datos
   var guardandoTimer = null, pendiente = false, enviando = false;
@@ -653,8 +668,8 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     return igual(t.asignado, persona) || t.pasos.some(function (p) { return igual(p.a, persona); });
   }
   function visible(t) {
-    if (ui.resp === '__none') { if (t.asignado.trim()) return false; }
-    else if (ui.resp && !esDe(t, ui.resp)) return false;
+    // Responsable: basta con coincidir con una de las personas elegidas ('__none' = sin responsable).
+    if (ui.resp.length && !ui.resp.some(function (r) { return r === '__none' ? !t.asignado.trim() : esDe(t, r); })) return false;
     if (ui.proy === '__none') { if (t.proyecto.trim()) return false; }
     else if (ui.proy && !igual(t.proyecto, ui.proy)) return false;
     if (ui.venc && !vencida(t)) return false;
@@ -697,7 +712,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
   }
   function crear(titulo) {
     var t = normalizar({ titulo: titulo, prioridad: 'media', estado: 'pendiente' });
-    if (ui.resp && ui.resp !== '__none') t.asignado = ui.resp;
+    if (ui.resp.length === 1 && ui.resp[0] !== '__none') t.asignado = ui.resp[0];
     if (ui.proy && ui.proy !== '__none') t.proyecto = ui.proy;
     foto();
     tareas.push(t);
@@ -909,7 +924,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     }
     if (sin) {
       var s = el('button', { type: 'button', title: 'Mostrar las tareas abiertas sin responsable' }, el('b', { text: String(sin) }), ' sin responsable');
-      s.addEventListener('click', function () { ui.resp = '__none'; guardarUI(); render(); });
+      s.addEventListener('click', function () { ui.resp = ['__none']; guardarUI(); render(); });
       r.appendChild(el('span', null, s));
     }
   }
@@ -919,14 +934,60 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     if (sel.value !== valor.actual) sel.value = '';
     return sel.value;
   }
+  function nombreResp(r) { return r === '__none' ? 'Sin responsable' : r; }
+  function textoFiltroResp() {
+    if (!ui.resp.length) return 'Todos';
+    if (ui.resp.length === 1) return nombreResp(ui.resp[0]);
+    return ui.resp.length + ' seleccionados';
+  }
+  function renderFiltroResp(ps) {
+    var b = $('f-resp'), pop = $('f-resp-pop');
+    b.textContent = textoFiltroResp();
+    b.title = ui.resp.length ? ui.resp.map(nombreResp).join(', ') : 'Todas las personas';
+    b.classList.toggle('activo', ui.resp.length > 0);
+    var foco = document.activeElement && pop.contains(document.activeElement) ? document.activeElement.getAttribute('data-v') : null;
+    var opcion = function (valor, texto, av) {
+      var cb = el('input', { type: 'checkbox', 'data-v': valor });
+      cb.checked = ui.resp.indexOf(valor) >= 0;
+      cb.addEventListener('change', function () {
+        if (cb.checked) { if (ui.resp.indexOf(valor) < 0) ui.resp.push(valor); }
+        else ui.resp = ui.resp.filter(function (r) { return r !== valor; });
+        guardarUI(); render();
+      });
+      return el('label', null, cb, av, el('span', { text: texto }));
+    };
+    var hijos = [opcion('__none', 'Sin responsable', avatar('', 'sm'))];
+    if (ps.length) hijos.push(el('div', { class: 'sep', role: 'presentation' }));
+    ps.forEach(function (n) { hijos.push(opcion(n, n, avatar(n, 'sm'))); });
+    var todos = el('button', { type: 'button', text: 'Mostrar todos', disabled: !ui.resp.length });
+    todos.addEventListener('click', function () { ui.resp = []; guardarUI(); render(); });
+    var listo = el('button', { type: 'button', text: 'Listo' });
+    listo.addEventListener('click', function () { cerrarFiltroResp(true); });
+    hijos.push(el('div', { class: 'multi-pie' }, todos, listo));
+    pop.replaceChildren.apply(pop, hijos);
+    if (foco) { var x = pop.querySelector('input[data-v="' + (window.CSS && CSS.escape ? CSS.escape(foco) : foco) + '"]'); if (x) x.focus(); }
+  }
+  function abrirFiltroResp() {
+    $('f-resp-pop').hidden = false; $('f-resp').setAttribute('aria-expanded', 'true');
+    var x = $('f-resp-pop').querySelector('input'); if (x) x.focus();
+  }
+  function cerrarFiltroResp(devolverFoco) {
+    if ($('f-resp-pop').hidden) return;
+    $('f-resp-pop').hidden = true; $('f-resp').setAttribute('aria-expanded', 'false');
+    if (devolverFoco) $('f-resp').focus();
+  }
   function renderFiltros() {
     var ps = personas(), pr = proyectos();
-    ui.resp = opciones($('f-resp'), [el('option', { value: '', text: 'Todos' }), el('option', { value: '__none', text: 'Sin responsable' })], { lista: ps, actual: ui.resp });
+    // Escribe los nombres como aparecen en el tablero. No se quita a nadie aunque no aparezca: al cargar la página
+    // todavía no hay tareas, y la persona elegida se sigue mostrando en la lista para poder desmarcarla.
+    ui.resp = ui.resp.map(function (r) { return r === '__none' ? r : canonico(r, ps); })
+      .filter(function (r, i, a) { return a.indexOf(r) === i; });
+    renderFiltroResp(ps.concat(ui.resp.filter(function (r) { return r !== '__none' && ps.indexOf(r) < 0; })));
     ui.proy = opciones($('f-proy'), [el('option', { value: '', text: 'Todos' }), el('option', { value: '__none', text: 'Sin proyecto' })], { lista: pr, actual: ui.proy });
     $('f-orden').value = ui.orden;
     var q = $('f-q'); if (document.activeElement !== q) q.value = ui.q;
     $('f-venc').setAttribute('aria-pressed', ui.venc ? 'true' : 'false');
-    $('f-limpiar').hidden = !(ui.q || ui.resp || ui.proy || ui.venc);
+    $('f-limpiar').hidden = !(ui.q || ui.resp.length || ui.proy || ui.venc);
     $('personas').replaceChildren.apply($('personas'), ps.map(function (n) { return el('option', { value: n }); }));
     $('proyectos').replaceChildren.apply($('proyectos'), pr.map(function (n) { return el('option', { value: n }); }));
   }
@@ -1008,7 +1069,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     var aplicar = function (t) { t.asignado = cambiar(t.asignado); t.pasos.forEach(function (x) { x.a = cambiar(x.a); }); };
     tareas.forEach(aplicar);
     Object.keys(servidor).forEach(function (sid) { if (servidor[sid]) aplicar(servidor[sid]); });
-    if (ui.resp && ui.resp !== '__none' && igual(ui.resp, viejo)) { ui.resp = final; guardarUI(); }
+    if (ui.resp.some(function (r) { return r !== '__none' && igual(r, viejo); })) { ui.resp = ui.resp.map(function (r) { return r !== '__none' && igual(r, viejo) ? final : r; }); guardarUI(); }
     copiaLocal();
     return p;
   }
@@ -1337,7 +1398,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
   }
   function xFecha(iso) { return iso.split('-').reverse().join('/'); }
 
-  function armarExcel(lista) {
+  function armarExcel(lista, filtros) {
     var wb = new ExcelJS.Workbook();
     wb.creator = 'Itinerario de trabajo'; wb.created = new Date();
     var cuenta = function (arr, est) { return arr.filter(function (t) { return t.estado === est; }).length; };
@@ -1357,6 +1418,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     ws.getRow(1).height = 22; ws.getRow(2).height = 22;
     xCelda(ws, 3, 2, 'Fecha de corte:', { font: { color: { argb: X.gris } } }, 3, 3);
     xCelda(ws, 3, 4, xFecha(isoDeMs(Date.now())), { font: { bold: true, color: { argb: X.navy } } }, 3, 5);
+    xCelda(ws, 3, 6, filtros, { font: { italic: true, color: { argb: X.gris } }, align: { horizontal: 'right' } }, 3, 14);
     ws.getRow(3).height = 22;
 
     // Tarjetas con las cifras clave
@@ -1506,7 +1568,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     [6, 54, 18, 11, 13, 13, 10, 12, 22, 24].forEach(function (w, i) { wt.getColumn(i + 1).width = w; });
     xCelda(wt, 1, 1, 'Detalle de tareas', { font: { size: 18, bold: true, color: { argb: X.blanco } }, fill: X.navy, align: { indent: 1 } }, 1, 10);
     wt.getRow(1).height = 34;
-    xCelda(wt, 2, 1, 'Lista completa de tareas, ordenadas por urgencia. Las completadas aparecen al final.', { font: { italic: true, color: { argb: X.gris } } }, 2, 10);
+    xCelda(wt, 2, 1, 'Tareas ordenadas por urgencia; las completadas aparecen al final. ' + filtros + '.', { font: { italic: true, color: { argb: X.gris } } }, 2, 10);
     xCabecera(wt, 4, [{ c: 1, t: '#' }, { c: 2, t: 'Tarea', izq: true }, { c: 3, t: 'Proyecto' }, { c: 4, t: 'Prioridad' }, { c: 5, t: 'Estado' }, { c: 6, t: 'Fecha límite' }, { c: 7, t: 'Avance' }, { c: 8, t: 'Actividades' }, { c: 9, t: 'Responsable' }, { c: 10, t: 'Situación' }]);
     wt.getRow(4).height = 26;
 
@@ -1546,15 +1608,28 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     wt.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '4:4' };
     return wb;
   }
+  // Los mismos filtros que se ven en el tablero, en palabras.
+  function textoFiltros() {
+    var partes = [];
+    if (ui.resp.length) partes.push((ui.resp.length === 1 ? 'Responsable: ' : 'Responsables: ') + ui.resp.map(nombreResp).join(', '));
+    if (ui.proy) partes.push('Proyecto: ' + (ui.proy === '__none' ? 'Sin proyecto' : ui.proy));
+    if (ui.venc) partes.push('Solo vencidas');
+    if (ui.q.trim()) partes.push('Búsqueda: “' + ui.q.trim() + '”');
+    return partes.length ? 'Filtros: ' + partes.join(' · ') : 'Sin filtros: todas las tareas del tablero';
+  }
+  // Devuelve false si con los filtros actuales no hay ninguna tarea que reportar.
   async function generarExcel() {
+    var lista = tareas.filter(function (t) { return t.titulo.trim() && visible(t); });
+    if (!lista.length) return false;
     await cargarLib();
-    var wb = armarExcel(tareas.filter(function (t) { return t.titulo.trim(); }));
+    var wb = armarExcel(lista, textoFiltros());
     var buf = await wb.xlsx.writeBuffer();
     var a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     a.download = 'reporte-avance-tareas-' + isoDeMs(Date.now()) + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+    return true;
   }
 
   /* ================== Tema ================== */
@@ -1575,7 +1650,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     var rep = $('reporte'), txt = rep.textContent, vuelta = null;
     rep.addEventListener('click', async function () {
       clearTimeout(vuelta); rep.disabled = true; rep.textContent = 'Generando…';
-      try { await generarExcel(); rep.textContent = 'Reporte descargado'; }
+      try { rep.textContent = (await generarExcel()) ? 'Reporte descargado' : 'No hay tareas con estos filtros'; }
       catch (e) { console.error(e); rep.textContent = 'No se pudo generar'; }
       rep.disabled = false;
       vuelta = setTimeout(function () { rep.textContent = txt; }, 2500);
@@ -1593,11 +1668,14 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
       crear(v);
     });
     $('f-q').addEventListener('input', function () { ui.q = this.value; render(); });
-    $('f-resp').addEventListener('change', function () { ui.resp = this.value; guardarUI(); render(); });
+    $('f-resp').addEventListener('click', function () { if ($('f-resp-pop').hidden) abrirFiltroResp(); else cerrarFiltroResp(false); });
+    // Un clic fuera lo cierra (los elementos que se acaban de redibujar ya no están en la página: no cuentan como "fuera").
+    document.addEventListener('click', function (e) { if (document.contains(e.target) && !$('f-resp-w').contains(e.target)) cerrarFiltroResp(false); });
+    $('f-resp-w').addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('f-resp-pop').hidden) { e.stopPropagation(); cerrarFiltroResp(true); } });
     $('f-proy').addEventListener('change', function () { ui.proy = this.value; guardarUI(); render(); });
     $('f-orden').addEventListener('change', function () { ui.orden = this.value; guardarUI(); render(); });
     $('f-venc').addEventListener('click', function () { ui.venc = !ui.venc; guardarUI(); render(); });
-    $('f-limpiar').addEventListener('click', function () { ui.q = ''; ui.resp = ''; ui.proy = ''; ui.venc = false; guardarUI(); render(); });
+    $('f-limpiar').addEventListener('click', function () { ui.q = ''; ui.resp = []; ui.proy = ''; ui.venc = false; guardarUI(); render(); });
 
     $('cerrar').addEventListener('click', cerrarPanel);
     $('p-listo').addEventListener('click', cerrarPanel);
@@ -1641,6 +1719,8 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
       if (tema === 'dark' || tema === 'light') document.documentElement.setAttribute('data-theme', tema);
       var guardada = JSON.parse(localStorage.getItem(LS_UI) || 'null');
       if (guardada) Object.keys(ui).forEach(function (k) { if (k in guardada) ui[k] = guardada[k]; });
+      if (!Array.isArray(ui.resp)) ui.resp = typeof ui.resp === 'string' && ui.resp ? [ui.resp] : [];
+      ui.resp = ui.resp.filter(function (r) { return typeof r === 'string' && r; });
     } catch (e) { /* sin almacenamiento */ }
     pintarTema();
     enlazar();
