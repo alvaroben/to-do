@@ -298,7 +298,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     </div>
     <span class="guardado" id="guardado" role="status" aria-live="polite"></span>
     <button type="button" class="btn-top" id="eq-abrir" title="Agregar o quitar personas que pueden ser responsables">Equipo</button>
-    <button type="button" class="btn-top" id="reporte" title="Descarga un Excel con el tablero y el detalle por responsable">Reporte Excel</button>
+    <button type="button" class="btn-top" id="reporte" title="Descarga un Excel con el resumen de avance y el detalle de tareas">Reporte Excel</button>
     <button type="button" class="btn-top" id="tema">Modo oscuro</button>
   </div>
 </header>
@@ -1253,15 +1253,19 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
   }
 
   /* ================== Reporte Excel ================== */
+  // Mismo diseño que el "Reporte de avance de tareas - TI" de Google Sheets: hoja Resumen + hoja Tareas.
   var EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
-  var COLS_X = [
-    { id: 'pendiente', titulo: 'POR HACER', color: 'FF586972', fondo: 'FFEEF1F2' },
-    { id: 'curso', titulo: 'EN CURSO', color: 'FF0F6CBD', fondo: 'FFE6F0FA' },
-    { id: 'revision', titulo: 'EN REVISIÓN', color: 'FF7E57C2', fondo: 'FFEFE9F8' },
-    { id: 'hecho', titulo: 'HECHO', color: 'FF107C10', fondo: 'FFE6F3EC' }
-  ];
-  var PRIO_COLOR = { alta: 'FFC50F1F', media: 'FFD99A1E', baja: 'FF5C7080' };
-  var ANCHO = 54, cargandoLib = null;
+  var cargandoLib = null;
+  var X = { navy: 'FF1F3A5F', cab: 'FF2A4A73', tinta: 'FF202124', gris: 'FF5F6368', tenue: 'FF9AA0A6', linea: 'FFE3E6EA', vacio: 'FFDADCE0', total: 'FFF1F4F8', blanco: 'FFFFFFFF', rojo: 'FFD93025', rojoFondo: 'FFFCE8E6', naranja: 'FFE37400' };
+  var X_ESTADO = {
+    hecho: { nombre: 'Completada', plural: 'Completadas', color: 'FF1E8E3E', fondo: 'FFE6F4EA' },
+    curso: { nombre: 'En curso', plural: 'En curso', color: 'FF1A73E8', fondo: 'FFE8F0FE' },
+    revision: { nombre: 'En revisión', plural: 'En revisión', color: 'FF8430CE', fondo: 'FFF3E8FD' },
+    pendiente: { nombre: 'Pendiente', plural: 'Pendientes', color: 'FFE37400', fondo: 'FFFEF3E0' }
+  };
+  var X_ORDEN = ['hecho', 'curso', 'revision', 'pendiente'];
+  var X_PRIO = { alta: { color: 'FFC5221F', fondo: 'FFFCE8E6' }, media: { color: 'FFB06000', fondo: 'FFFEF3E0' }, baja: { color: 'FF1967D2', fondo: 'FFE8F0FE' } };
+
   function cargarLib() {
     if (window.ExcelJS) return Promise.resolve();
     if (!cargandoLib) cargandoLib = new Promise(function (ok, mal) {
@@ -1272,113 +1276,274 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     });
     return cargandoLib;
   }
-  function tarjetaExcel(t) {
-    var rt = [], lineas = 0, base = { name: 'Calibri', size: 10 };
-    var linea = function (txt) { return Math.max(1, Math.ceil(txt.length / (ANCHO * 0.95))); };
-    var add = function (txt, font) { rt.push({ text: txt, font: font }); };
-    add(t.titulo + '\n', { name: 'Calibri', size: 12, bold: true, color: { argb: 'FF201F1E' } });
-    lineas += Math.ceil(t.titulo.length / (ANCHO * 0.8));
-    var meta = [];
-    meta.push(t.asignado.trim() ? 'Responsable: ' + t.asignado : 'Sin responsable');
-    if (t.proyecto.trim()) meta.push(t.proyecto);
-    meta.push('Prioridad ' + PRIO[t.prioridad]);
-    if (t.fecha) meta.push('Entrega ' + t.fecha.split('-').reverse().join('/'));
-    add(meta.join(' · ') + '\n', Object.assign({ color: { argb: 'FF605E5C' } }, base));
-    lineas += linea(meta.join(' · '));
-    if (vencida(t)) { add('VENCIDA: ' + plazo(t).txt.toLowerCase() + '\n', Object.assign({ bold: true, color: { argb: 'FFC50F1F' } }, base)); lineas++; }
-    if (t.pasos.length) {
-      var ok = t.pasos.filter(function (p) { return p.ok; }).length;
-      add('Avance: ' + ok + ' de ' + t.pasos.length + ' pasos\n', Object.assign({ bold: true, color: { argb: 'FF0F6CBD' } }, base));
-      lineas++;
-      t.pasos.forEach(function (p, i) {
-        var txt = (p.ok ? '☑ ' : '☐ ') + p.t + (p.a.trim() ? '  → ' + p.a : '');
-        add(txt + (i < t.pasos.length - 1 ? '\n' : ''), Object.assign({ color: { argb: p.ok ? 'FF107C10' : 'FF201F1E' }, strike: p.ok }, base));
-        lineas += linea(txt);
-      });
-    } else { add('Sin pasos registrados', Object.assign({ italic: true, color: { argb: 'FFA19F9D' } }, base)); lineas++; }
-    return { rt: rt, lineas: lineas };
+
+  // Escribe un valor en (f, c), combinando hasta (f2, c2) si se indica. e: { font, fill, align, numFmt }.
+  function xCelda(ws, f, c, valor, e, f2, c2) {
+    e = e || {};
+    if (f2) ws.mergeCells(f, c, f2, c2);
+    var x = ws.getCell(f, c);
+    x.value = valor;
+    x.font = Object.assign({ name: 'Arial', size: 10, color: { argb: X.tinta } }, e.font);
+    x.alignment = Object.assign({ vertical: 'middle' }, e.align);
+    if (e.numFmt) x.numFmt = e.numFmt;
+    if (e.fill) {
+      for (var i = f; i <= (f2 || f); i++) for (var j = c; j <= (c2 || c); j++) {
+        ws.getCell(i, j).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: e.fill } };
+      }
+    }
+    return x;
   }
+  function xBorde(ws, f, c1, c2, lado, estilo, color) {
+    for (var j = c1; j <= c2; j++) {
+      var x = ws.getCell(f, j), b = Object.assign({}, x.border);
+      b[lado] = { style: estilo, color: { argb: color } };
+      x.border = b;
+    }
+  }
+  function xSeccion(ws, f, c1, c2, txt) {
+    xCelda(ws, f, c1, txt, { font: { bold: true, size: 11, color: { argb: X.navy } } }, f, c2);
+    xBorde(ws, f, c1, c2, 'bottom', 'medium', X.navy);
+    ws.getRow(f).height = 22;
+  }
+  // cols: [{ c, c2?, t, izq? }]
+  function xCabecera(ws, f, cols) {
+    cols.forEach(function (k) {
+      xCelda(ws, f, k.c, k.t, { font: { bold: true, size: 9, color: { argb: X.blanco } }, fill: X.cab, align: { horizontal: k.izq ? 'left' : 'center', indent: k.izq ? 1 : 0, wrapText: true } }, k.c2 ? f : null, k.c2);
+    });
+    ws.getRow(f).height = 24;
+  }
+  // Fila de tabla: cells [{ c, c2?, v, font?, fill?, align?, numFmt?, izq? }]; total=true la marca como fila de total.
+  function xFila(ws, f, desde, hasta, cells, total) {
+    cells.forEach(function (k) {
+      xCelda(ws, f, k.c, k.v, {
+        font: Object.assign(total ? { bold: true, color: { argb: X.navy } } : {}, k.font),
+        fill: k.fill || (total ? X.total : null), numFmt: k.numFmt,
+        align: Object.assign({ horizontal: k.izq ? 'left' : 'center', indent: k.izq ? 1 : 0 }, k.align)
+      }, k.c2 ? f : null, k.c2);
+    });
+    if (total) { for (var j = desde; j <= hasta; j++) if (!ws.getCell(f, j).fill) ws.getCell(f, j).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: X.total } }; xBorde(ws, f, desde, hasta, 'top', 'medium', X.navy); }
+    else xBorde(ws, f, desde, hasta, 'bottom', 'thin', X.linea);
+    ws.getRow(f).height = 20;
+  }
+  // Barra hecha con bloques de texto: partes [{ n, color }] sobre un total de "largo" bloques.
+  function xBarra(partes, largo) {
+    var suma = partes.reduce(function (s, p) { return s + p.n; }, 0) || 1, usados = 0, rt = [];
+    partes.forEach(function (p, i) {
+      var n = i === partes.length - 1 ? largo - usados : Math.round(p.n / suma * largo);
+      n = Math.max(0, Math.min(n, largo - usados)); usados += n;
+      if (n) rt.push({ text: new Array(n + 1).join('█'), font: { name: 'Arial', size: 10, color: { argb: p.color } } });
+    });
+    return { richText: rt.length ? rt : [{ text: ' ' }] };
+  }
+  function xFecha(iso) { return iso.split('-').reverse().join('/'); }
+
   function armarExcel(lista) {
     var wb = new ExcelJS.Workbook();
     wb.creator = 'Itinerario de trabajo'; wb.created = new Date();
-    var grupos = { pendiente: [], curso: [], revision: [], hecho: [] };
-    lista.forEach(function (t) { grupos[t.estado].push(t); });
+    var cuenta = function (arr, est) { return arr.filter(function (t) { return t.estado === est; }).length; };
+    var pct = function (a, b) { return b ? a / b : 0; };
+    var porEstado = {}; X_ORDEN.forEach(function (e) { porEstado[e] = cuenta(lista, e); });
+    var total = lista.length, vencidas = lista.filter(vencida), avance = pct(porEstado.hecho, total);
+    var pctTxt = function (n) { return Math.round(pct(n, total) * 100) + '% del total'; };
+    var pasosOk = function (t) { return t.pasos.filter(function (p) { return p.ok; }).length; };
 
-    var ws = wb.addWorksheet('Tablero', { views: [{ state: 'frozen', ySplit: 5, showGridLines: false }] });
-    ws.columns = COLS_X.map(function () { return { width: ANCHO }; });
-    ws.mergeCells('A1:D1');
-    ws.getCell('A1').value = 'Reporte de trabajo · Tablero';
-    ws.getCell('A1').font = { name: 'Calibri', size: 18, bold: true, color: { argb: 'FF201F1E' } };
-    ws.getRow(1).height = 32;
-    ws.mergeCells('A2:D2');
-    ws.getCell('A2').value = 'Corte al ' + new Date().toLocaleDateString('es-DO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    ws.getCell('A2').font = { name: 'Calibri', size: 11, color: { argb: 'FF605E5C' } };
-    var venc = lista.filter(vencida).length, sin = lista.filter(function (t) { return t.estado !== 'hecho' && !t.asignado.trim(); }).length;
-    ws.mergeCells('A3:D3');
-    ws.getCell('A3').value = 'Total: ' + lista.length + '   |   Hecho: ' + grupos.hecho.length + '   |   En curso: ' + grupos.curso.length + '   |   En revisión: ' + grupos.revision.length + '   |   Por hacer: ' + grupos.pendiente.length +
-      (venc ? '   |   Vencidas: ' + venc : '') + (sin ? '   |   Sin responsable: ' + sin : '');
-    ws.getCell('A3').font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF201F1E' } };
+    /* ---------- Hoja Resumen ---------- */
+    var ws = wb.addWorksheet('Resumen', { views: [{ showGridLines: false }], properties: { tabColor: { argb: X.navy } } });
+    ws.getColumn(1).width = 2;
+    for (var col = 2; col <= 14; col++) ws.getColumn(col).width = 13;
+    ws.getColumn(14).width = 26;
 
-    var cab = ws.getRow(5); cab.height = 26;
-    COLS_X.forEach(function (c, i) {
-      var cell = cab.getCell(i + 1);
-      cell.value = c.titulo + '  (' + grupos[c.id].length + ')';
-      cell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: c.color } };
-      cell.alignment = { vertical: 'middle', horizontal: 'center' };
-    });
-    var filas = Math.max(1, grupos.pendiente.length, grupos.curso.length, grupos.revision.length, grupos.hecho.length);
-    for (var r = 0; r < filas; r++) {
-      var row = ws.getRow(6 + r), alto = 1;
-      COLS_X.forEach(function (c, i) {
-        var t = grupos[c.id][r], cell = row.getCell(i + 1);
-        cell.alignment = { vertical: 'top', wrapText: true };
-        if (!t) {
-          if (r === 0 && !grupos[c.id].length) { cell.value = 'Sin tareas'; cell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FFA19F9D' } }; }
-          return;
-        }
-        var k = tarjetaExcel(t), borde = { style: 'thin', color: { argb: 'FFD3DBDF' } };
-        cell.value = { richText: k.rt };
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: c.fondo } };
-        cell.border = { left: { style: 'thick', color: { argb: PRIO_COLOR[t.prioridad] } }, top: borde, right: borde, bottom: { style: 'medium', color: { argb: 'FFFFFFFF' } } };
-        alto = Math.max(alto, k.lineas);
-      });
-      row.height = Math.min(409, alto * 14 + 12);
-    }
-    ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    xCelda(ws, 1, 2, 'Reporte de avance de tareas', { font: { size: 20, bold: true, color: { argb: X.blanco } }, fill: X.navy, align: { indent: 1 } }, 2, 14);
+    ws.getRow(1).height = 22; ws.getRow(2).height = 22;
+    xCelda(ws, 3, 2, 'Fecha de corte:', { font: { color: { argb: X.gris } } }, 3, 3);
+    xCelda(ws, 3, 4, xFecha(isoDeMs(Date.now())), { font: { bold: true, color: { argb: X.navy } } }, 3, 5);
+    ws.getRow(3).height = 22;
 
-    var wd = wb.addWorksheet('Detalle', { views: [{ state: 'frozen', ySplit: 1 }] });
-    wd.columns = [
-      { header: 'Estado', key: 'estado', width: 12 }, { header: 'Tarea', key: 'titulo', width: 46 },
-      { header: 'Responsable', key: 'resp', width: 20 }, { header: 'Proyecto', key: 'proyecto', width: 18 },
-      { header: 'Prioridad', key: 'prio', width: 11 }, { header: 'Entrega', key: 'fecha', width: 12 },
-      { header: 'Plazo', key: 'plazo', width: 20 }, { header: 'Avance', key: 'avance', width: 10 },
-      { header: 'Pasos hechos', key: 'hechos', width: 48 }, { header: 'Pasos pendientes (responsable)', key: 'faltan', width: 54 }
+    // Tarjetas con las cifras clave
+    var kpis = [
+      { t: 'TOTAL DE TAREAS', v: total, nota: 'tareas en seguimiento', color: X.navy, fondo: X.total },
+      { t: 'COMPLETADAS', v: porEstado.hecho, nota: pctTxt(porEstado.hecho), color: X_ESTADO.hecho.color, fondo: X_ESTADO.hecho.fondo },
+      { t: 'EN CURSO', v: porEstado.curso, nota: pctTxt(porEstado.curso), color: X_ESTADO.curso.color, fondo: X_ESTADO.curso.fondo },
+      { t: 'EN REVISIÓN', v: porEstado.revision, nota: pctTxt(porEstado.revision), color: X_ESTADO.revision.color, fondo: X_ESTADO.revision.fondo },
+      { t: 'PENDIENTES', v: porEstado.pendiente, nota: pctTxt(porEstado.pendiente), color: X_ESTADO.pendiente.color, fondo: X_ESTADO.pendiente.fondo },
+      { t: 'VENCIDAS', v: vencidas.length, nota: 'tareas fuera de plazo', color: X.rojo, fondo: X.rojoFondo }
     ];
-    COLS_X.forEach(function (c, ci) {
-      grupos[c.id].forEach(function (t) {
-        var ok = t.pasos.filter(function (p) { return p.ok; }), no = t.pasos.filter(function (p) { return !p.ok; });
-        var fila = wd.addRow({
-          estado: ESTADOS[ci].nombre, titulo: t.titulo, resp: t.asignado, proyecto: t.proyecto, prio: PRIO[t.prioridad],
-          fecha: t.fecha ? new Date(t.fecha + 'T00:00:00') : '', plazo: t.estado === 'hecho' ? '' : (plazo(t) || { txt: '' }).txt,
-          avance: t.pasos.length ? ok.length / t.pasos.length : '',
-          hechos: ok.map(function (p) { return '• ' + p.t; }).join('\n'),
-          faltan: no.map(function (p) { return '• ' + p.t + (p.a.trim() ? '  → ' + p.a : ''); }).join('\n')
-        });
-        fila.alignment = { vertical: 'top', wrapText: true };
-        fila.getCell('estado').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: c.fondo } };
-        fila.getCell('prio').font = { bold: true, color: { argb: PRIO_COLOR[t.prioridad] } };
-        fila.getCell('fecha').numFmt = 'dd/mm/yyyy';
-        fila.getCell('avance').numFmt = '0%';
-        if (vencida(t)) fila.getCell('plazo').font = { bold: true, color: { argb: 'FFC50F1F' } };
-        if (t.estado !== 'hecho' && !t.asignado.trim()) fila.getCell('resp').value = 'Sin responsable', fila.getCell('resp').font = { italic: true, color: { argb: 'FFA19F9D' } };
-      });
+    kpis.forEach(function (k, i) {
+      var c = 2 + i * 2;
+      xCelda(ws, 5, c, k.t, { font: { size: 9, bold: true, color: { argb: X.gris } }, fill: k.fondo, align: { horizontal: 'center' } }, 5, c + 1);
+      xCelda(ws, 6, c, k.v, { font: { size: 26, bold: true, color: { argb: k.color } }, fill: k.fondo, align: { horizontal: 'center' } }, 7, c + 1);
+      xCelda(ws, 8, c, k.nota, { font: { size: 9, color: { argb: X.gris } }, fill: k.fondo, align: { horizontal: 'center' } }, 8, c + 1);
+      xBorde(ws, 5, c, c + 1, 'top', 'thick', k.color);
+      for (var f = 5; f <= 8; f++) { var x = ws.getCell(f, c); x.border = Object.assign({}, x.border, { left: { style: 'thick', color: { argb: X.blanco } } }); }
     });
-    var h = wd.getRow(1);
-    h.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-    h.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF201F1E' } };
-    h.height = 22; h.alignment = { vertical: 'middle' };
-    wd.autoFilter = { from: 'A1', to: 'J1' };
+    ws.getRow(5).height = 24; ws.getRow(6).height = 22; ws.getRow(7).height = 22; ws.getRow(8).height = 20;
+
+    // Barra de avance general
+    xCelda(ws, 10, 2, 'Avance general', { font: { bold: true, size: 11, color: { argb: X_ESTADO.hecho.color } } }, 10, 3);
+    xCelda(ws, 10, 4, xBarra([{ n: porEstado.hecho, color: X_ESTADO.hecho.color }, { n: total - porEstado.hecho, color: X.vacio }], 64), {}, 10, 10);
+    xCelda(ws, 10, 11, avance, { font: { bold: true, size: 11, color: { argb: X_ESTADO.hecho.color } }, numFmt: '0%' });
+    ws.getRow(10).height = 22;
+
+    // Avance por proyecto (izquierda) y estado general (derecha)
+    var f0 = 12;
+    xSeccion(ws, f0, 2, 9, 'AVANCE POR PROYECTO');
+    xSeccion(ws, f0, 11, 14, 'ESTADO GENERAL');
+    xCabecera(ws, f0 + 1, [{ c: 2, c2: 3, t: 'Proyecto', izq: true }, { c: 4, t: 'Total' }, { c: 5, t: 'Completadas' }, { c: 6, t: 'En curso' }, { c: 7, t: 'En revisión' }, { c: 8, t: 'Pendientes' }, { c: 9, t: '% completado' }]);
+    xCabecera(ws, f0 + 1, [{ c: 11, t: 'Estado', izq: true }, { c: 12, t: 'Tareas' }, { c: 13, t: '% del total' }, { c: 14, t: 'Distribución', izq: true }]);
+    var grupos = {};
+    lista.forEach(function (t) { var p = t.proyecto.trim() || 'Sin proyecto'; (grupos[p] = grupos[p] || []).push(t); });
+    var nombres = Object.keys(grupos).sort(function (a, b) {
+      return (a === 'Sin proyecto') - (b === 'Sin proyecto') || grupos[b].length - grupos[a].length || a.localeCompare(b, 'es');
+    });
+    var f = f0 + 2;
+    nombres.forEach(function (p) {
+      var g = grupos[p];
+      xFila(ws, f++, 2, 9, [
+        { c: 2, c2: 3, v: p, izq: true, font: { bold: true, italic: p === 'Sin proyecto' } }, { c: 4, v: g.length },
+        { c: 5, v: cuenta(g, 'hecho') }, { c: 6, v: cuenta(g, 'curso') }, { c: 7, v: cuenta(g, 'revision') }, { c: 8, v: cuenta(g, 'pendiente') },
+        { c: 9, v: pct(cuenta(g, 'hecho'), g.length), numFmt: '0%' }
+      ]);
+    });
+    xFila(ws, f++, 2, 9, [
+      { c: 2, c2: 3, v: 'Total', izq: true }, { c: 4, v: total }, { c: 5, v: porEstado.hecho }, { c: 6, v: porEstado.curso },
+      { c: 7, v: porEstado.revision }, { c: 8, v: porEstado.pendiente }, { c: 9, v: avance, numFmt: '0%' }
+    ], true);
+    var fe = f0 + 2;
+    X_ORDEN.forEach(function (e) {
+      var est = X_ESTADO[e];
+      xFila(ws, fe++, 11, 14, [
+        { c: 11, v: est.plural, izq: true, font: { bold: true, color: { argb: est.color } } }, { c: 12, v: porEstado[e] },
+        { c: 13, v: pct(porEstado[e], total), numFmt: '0%' },
+        { c: 14, v: xBarra([{ n: porEstado[e], color: est.color }, { n: total - porEstado[e], color: X.vacio }], 22), izq: true }
+      ]);
+    });
+    xFila(ws, fe++, 11, 14, [{ c: 11, v: 'Total', izq: true }, { c: 12, v: total }, { c: 13, v: total ? 1 : 0, numFmt: '0%' }, { c: 14, v: '' }], true);
+    f = Math.max(f, fe) + 1;
+
+    // Tareas por prioridad
+    xSeccion(ws, f, 2, 9, 'TAREAS POR PRIORIDAD');
+    xCabecera(ws, f + 1, [{ c: 2, c2: 3, t: 'Prioridad', izq: true }, { c: 4, t: 'Tareas' }, { c: 5, t: '% del total' }, { c: 6, t: 'Abiertas' }, { c: 7, t: 'Completadas' }]);
+    f += 2;
+    ['alta', 'media', 'baja'].forEach(function (p) {
+      var g = lista.filter(function (t) { return t.prioridad === p; });
+      xFila(ws, f++, 2, 7, [
+        { c: 2, c2: 3, v: PRIO[p], izq: true, fill: X_PRIO[p].fondo, font: { bold: true, color: { argb: X_PRIO[p].color } } },
+        { c: 4, v: g.length }, { c: 5, v: pct(g.length, total), numFmt: '0%' },
+        { c: 6, v: g.length - cuenta(g, 'hecho') }, { c: 7, v: cuenta(g, 'hecho') }
+      ]);
+    });
+    f += 1;
+
+    // Avance por responsable, con barra apilada por estado
+    xSeccion(ws, f, 2, 14, 'AVANCE POR RESPONSABLE');
+    xCabecera(ws, f + 1, [{ c: 2, c2: 3, t: 'Responsable', izq: true }, { c: 4, t: 'Total' }, { c: 5, t: 'Pendientes' }, { c: 6, t: 'Completadas' }, { c: 7, t: 'En curso' }, { c: 8, t: 'En revisión' }, { c: 9, t: '% completado' }, { c: 10, c2: 14, t: 'Distribución por estado', izq: true }]);
+    f += 2;
+    var porResp = {};
+    lista.forEach(function (t) { var r = t.asignado.trim() || 'Sin responsable'; (porResp[r] = porResp[r] || []).push(t); });
+    var resps = Object.keys(porResp).sort(function (a, b) {
+      return (a === 'Sin responsable') - (b === 'Sin responsable') || porResp[b].length - porResp[a].length || a.localeCompare(b, 'es');
+    });
+    var maxResp = Math.max.apply(null, resps.map(function (r) { return porResp[r].length; }).concat([1]));
+    resps.forEach(function (r) {
+      var g = porResp[r], largo = Math.max(1, Math.round(g.length / maxResp * 48));
+      xFila(ws, f++, 2, 14, [
+        { c: 2, c2: 3, v: r, izq: true, font: { bold: r !== 'Sin responsable', italic: r === 'Sin responsable' } }, { c: 4, v: g.length },
+        { c: 5, v: cuenta(g, 'pendiente') }, { c: 6, v: cuenta(g, 'hecho') }, { c: 7, v: cuenta(g, 'curso') }, { c: 8, v: cuenta(g, 'revision') },
+        { c: 9, v: pct(cuenta(g, 'hecho'), g.length), numFmt: '0%' },
+        { c: 10, c2: 14, v: xBarra(X_ORDEN.map(function (e) { return { n: cuenta(g, e), color: X_ESTADO[e].color }; }), largo), izq: true }
+      ]);
+    });
+    xFila(ws, f++, 2, 14, [
+      { c: 2, c2: 3, v: 'Total', izq: true }, { c: 4, v: total }, { c: 5, v: porEstado.pendiente }, { c: 6, v: porEstado.hecho },
+      { c: 7, v: porEstado.curso }, { c: 8, v: porEstado.revision }, { c: 9, v: avance, numFmt: '0%' }, { c: 10, c2: 14, v: '' }
+    ], true);
+    var leyenda = [];
+    X_ORDEN.forEach(function (e) {
+      leyenda.push({ text: '█ ', font: { name: 'Arial', size: 9, color: { argb: X_ESTADO[e].color } } });
+      leyenda.push({ text: X_ESTADO[e].plural + '     ', font: { name: 'Arial', size: 9, color: { argb: X.gris } } });
+    });
+    xCelda(ws, f++, 10, { richText: leyenda }, {}, null, null);
+    f += 1;
+
+    // Requiere atención: vencidas, prioridad alta abiertas y tareas sin responsable
+    xSeccion(ws, f, 2, 14, 'REQUIERE ATENCIÓN');
+    xCabecera(ws, f + 1, [{ c: 2, c2: 3, t: 'Motivo' }, { c: 4, c2: 8, t: 'Tarea', izq: true }, { c: 9, c2: 10, t: 'Proyecto', izq: true }, { c: 11, c2: 14, t: 'Detalle', izq: true }]);
+    f += 2;
+    var avisos = [];
+    vencidas.forEach(function (t) {
+      var n = -dias(t.fecha);
+      avisos.push({ motivo: 'Vencida', color: X.rojo, fondo: X.rojoFondo, t: t, detalle: 'Venció el ' + xFecha(t.fecha) + ' (hace ' + n + (n === 1 ? ' día)' : ' días)') });
+    });
+    lista.filter(function (t) { return t.prioridad === 'alta' && t.estado !== 'hecho' && !vencida(t); }).forEach(function (t) {
+      var ok = pasosOk(t), det = t.pasos.length ? (ok ? ok + ' de ' + t.pasos.length + ' pasos hechos' : 'Sin avance registrado') : 'Sin pasos registrados';
+      if (t.fecha) det += ' · entrega ' + xFecha(t.fecha);
+      avisos.push({ motivo: 'Prioridad alta', color: X_PRIO.alta.color, fondo: X_PRIO.media.fondo, t: t, detalle: det });
+    });
+    var sinResp = lista.filter(function (t) { return t.estado !== 'hecho' && !t.asignado.trim(); });
+    if (sinResp.length) avisos.push({ motivo: 'Sin responsable', color: X.gris, fondo: X.total, texto: sinResp.length + (sinResp.length === 1 ? ' tarea abierta' : ' tareas abiertas') + ' sin responsable', proyecto: '', detalle: 'Asignarlas en el tablero (ver hoja Tareas)' });
+    if (!avisos.length) {
+      xCelda(ws, f++, 2, 'Nada que requiera atención: no hay tareas vencidas ni de prioridad alta abiertas.', { font: { italic: true, color: { argb: X.gris } } }, null, null);
+    }
+    avisos.forEach(function (a) {
+      var titulo = a.t ? a.t.titulo : a.texto;
+      xFila(ws, f, 2, 14, [
+        { c: 2, c2: 3, v: a.motivo, fill: a.fondo, font: { bold: true, color: { argb: a.color } } },
+        { c: 4, c2: 8, v: titulo, izq: true, font: { bold: true }, align: { wrapText: true } },
+        { c: 9, c2: 10, v: a.t ? (a.t.proyecto.trim() || 'Sin proyecto') : '', izq: true },
+        { c: 11, c2: 14, v: a.detalle, izq: true, align: { wrapText: true } }
+      ]);
+      ws.getRow(f).height = titulo.length > 60 ? 32 : 20;
+      f++;
+    });
+    f += 1;
+    xCelda(ws, f, 2, 'Cómo leer este reporte:  “Completada” = tarea terminada.  “En curso” = ya empezó.  “En revisión” = terminada, falta aprobarla.  “Pendiente” = aún no inicia.  “Vencida” = pasó su fecha límite sin completarse.  El detalle de cada tarea está en la hoja “Tareas”.',
+      { font: { italic: true, size: 9, color: { argb: X.gris } }, align: { wrapText: true, vertical: 'top' } }, f, 14);
+    ws.getRow(f).height = 30;
+    ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } };
+
+    /* ---------- Hoja Tareas ---------- */
+    var wt = wb.addWorksheet('Tareas', { views: [{ state: 'frozen', xSplit: 2, ySplit: 4, showGridLines: false }] });
+    [6, 54, 18, 11, 13, 13, 10, 12, 22, 24].forEach(function (w, i) { wt.getColumn(i + 1).width = w; });
+    xCelda(wt, 1, 1, 'Detalle de tareas', { font: { size: 18, bold: true, color: { argb: X.blanco } }, fill: X.navy, align: { indent: 1 } }, 1, 10);
+    wt.getRow(1).height = 34;
+    xCelda(wt, 2, 1, 'Lista completa de tareas, ordenadas por urgencia. Las completadas aparecen al final.', { font: { italic: true, color: { argb: X.gris } } }, 2, 10);
+    xCabecera(wt, 4, [{ c: 1, t: '#' }, { c: 2, t: 'Tarea', izq: true }, { c: 3, t: 'Proyecto' }, { c: 4, t: 'Prioridad' }, { c: 5, t: 'Estado' }, { c: 6, t: 'Fecha límite' }, { c: 7, t: 'Avance' }, { c: 8, t: 'Actividades' }, { c: 9, t: 'Responsable' }, { c: 10, t: 'Situación' }]);
+    wt.getRow(4).height = 26;
+
+    // Urgencia: vencidas, luego prioridad, luego fecha de entrega y el orden del tablero; las completadas al final.
+    var pos = {}; lista.forEach(function (t, i) { pos[t.id] = i; });
+    var abiertas = lista.filter(function (t) { return t.estado !== 'hecho'; }).sort(function (a, b) {
+      var fa = a.fecha || '9999', fb = b.fecha || '9999';
+      return (vencida(b) ? 1 : 0) - (vencida(a) ? 1 : 0) || PRIO_N[a.prioridad] - PRIO_N[b.prioridad] || (fa < fb ? -1 : fa > fb ? 1 : 0) || pos[a.id] - pos[b.id];
+    });
+    var ordenadas = abiertas.concat(lista.filter(function (t) { return t.estado === 'hecho'; }));
+    ordenadas.forEach(function (t, i) {
+      var f = 5 + i, est = X_ESTADO[t.estado], ok = pasosOk(t), n = t.pasos.length;
+      var avanceT = t.estado === 'hecho' ? 1 : (n ? ok / n : '—');
+      var sit = '', sitFont = {}, sitFill = null;
+      if (t.estado !== 'hecho' && t.fecha) {
+        var d = dias(t.fecha);
+        if (d < 0) { sit = 'Vencida (hace ' + (-d) + (d === -1 ? ' día)' : ' días)'); sitFont = { bold: true, color: { argb: X.rojo } }; sitFill = X.rojoFondo; }
+        else if (d === 0) { sit = 'Vence hoy'; sitFont = { bold: true, color: { argb: X.naranja } }; }
+        else if (d <= 2) { sit = 'Vence en ' + d + (d === 1 ? ' día' : ' días'); sitFont = { bold: true, color: { argb: X.naranja } }; }
+        else { sit = 'En plazo'; sitFont = { color: { argb: X_ESTADO.hecho.color } }; }
+      }
+      xFila(wt, f, 1, 10, [
+        { c: 1, v: i + 1, font: { color: { argb: X.gris } } },
+        { c: 2, v: t.titulo, izq: true, font: { bold: true }, align: { wrapText: true } },
+        { c: 3, v: t.proyecto.trim() || 'Sin proyecto', font: t.proyecto.trim() ? {} : { italic: true, color: { argb: X.tenue } }, align: { wrapText: true } },
+        { c: 4, v: PRIO[t.prioridad], fill: X_PRIO[t.prioridad].fondo, font: { bold: true, color: { argb: X_PRIO[t.prioridad].color } } },
+        { c: 5, v: est.nombre, fill: est.fondo, font: { bold: true, color: { argb: est.color } } },
+        { c: 6, v: t.fecha ? new Date(t.fecha + 'T00:00:00') : '', numFmt: 'dd/mm/yyyy' },
+        { c: 7, v: avanceT, numFmt: '0%', font: typeof avanceT === 'string' ? { color: { argb: X.tenue } } : {} },
+        { c: 8, v: n ? ok + ' de ' + n : '—', font: n ? {} : { color: { argb: X.tenue } } },
+        { c: 9, v: t.asignado.trim() || 'Sin responsable', font: t.asignado.trim() ? {} : { italic: true, color: { argb: X.tenue } }, align: { wrapText: true } },
+        { c: 10, v: sit, font: sitFont, fill: sitFill }
+      ]);
+      wt.getRow(f).height = Math.max(20, Math.ceil(t.titulo.length / 58) * 14 + 6);
+    });
+    if (ordenadas.length) wt.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + ordenadas.length, column: 10 } };
+    wt.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '4:4' };
     return wb;
   }
   async function generarExcel() {
@@ -1387,7 +1552,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     var buf = await wb.xlsx.writeBuffer();
     var a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    a.download = 'reporte-tablero-' + isoDeMs(Date.now()) + '.xlsx';
+    a.download = 'reporte-avance-tareas-' + isoDeMs(Date.now()) + '.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
   }
