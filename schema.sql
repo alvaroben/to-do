@@ -8,7 +8,9 @@ CREATE TABLE IF NOT EXISTS tareas (
   fecha     TEXT    NOT NULL DEFAULT '',
   pasos     TEXT    NOT NULL DEFAULT '[]',
   estado    TEXT    NOT NULL DEFAULT 'pendiente',
-  asignado  TEXT    NOT NULL DEFAULT ''
+  asignado  TEXT    NOT NULL DEFAULT '',
+  creada    TEXT    NOT NULL DEFAULT '',
+  terminada TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_tareas_hecha_orden ON tareas (hecha, orden);
