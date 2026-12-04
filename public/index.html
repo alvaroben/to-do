@@ -511,7 +511,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
       titulo: String(r.titulo || ''), proyecto: String(r.proyecto || ''),
       prioridad: PRIO[r.prioridad] ? r.prioridad : 'media',
       fecha: /^\d{4}-\d{2}-\d{2}$/.test(r.fecha || '') ? r.fecha : '',
-      estado: estado, asignado: String(r.asignado || ''), pasos: pasos,
+      estado: estado, asignado: String(r.asignado || ''), reporta: String(r.reporta || ''), pasos: pasos,
       creada: esIso(r.creada) ? r.creada : '', terminada: esIso(r.terminada) ? r.terminada : ''
     };
   }
@@ -519,7 +519,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
   function cuerpo(t) {
     return {
       titulo: t.titulo.trim() || '(sin título)', proyecto: t.proyecto.trim(), prioridad: t.prioridad, fecha: t.fecha,
-      estado: t.estado, asignado: t.asignado.trim(), creada: t.creada || '', terminada: t.estado === 'hecho' ? (t.terminada || '') : '',
+      estado: t.estado, asignado: t.asignado.trim(), reporta: t.reporta.trim(), creada: t.creada || '', terminada: t.estado === 'hecho' ? (t.terminada || '') : '',
       pasos: t.pasos.filter(function (p) { return p.t.trim(); }).map(function (p) { return { t: p.t.trim(), ok: p.ok, a: p.a.trim() }; })
     };
   }
@@ -680,7 +680,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
       if (n && !vistos[n.toLowerCase()]) { vistos[n.toLowerCase()] = 1; lista.push(n); }
     };
     equipo.forEach(function (p) { add(p.nombre); });
-    tareas.forEach(function (t) { add(t.asignado); t.pasos.forEach(function (p) { add(p.a); }); });
+    tareas.forEach(function (t) { add(t.asignado); add(t.reporta); t.pasos.forEach(function (p) { add(p.a); }); });
     return lista.sort(function (a, b) { return a.localeCompare(b, 'es'); });
   }
   function proyectos() {
@@ -711,7 +711,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     if ((ui.creDesde || ui.creHasta) && !enRango(t.creada, ui.creDesde, ui.creHasta)) return false;
     if ((ui.finDesde || ui.finHasta) && !enRango(t.terminada, ui.finDesde, ui.finHasta)) return false;
     if (ui.q.trim()) {
-      var txt = [t.titulo, t.proyecto, t.asignado].concat(t.pasos.map(function (p) { return p.t + ' ' + p.a; })).join(' ').toLowerCase();
+      var txt = [t.titulo, t.proyecto, t.asignado, t.reporta].concat(t.pasos.map(function (p) { return p.t + ' ' + p.a; })).join(' ').toLowerCase();
       if (txt.indexOf(ui.q.trim().toLowerCase()) < 0) return false;
     }
     return true;
@@ -1177,7 +1177,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
     // El servidor ya cambió las tareas: se aplica igual en pantalla y en la copia de lo que tiene el servidor,
     // así no se reenvían esos cambios (y las ediciones pendientes conservan el nombre nuevo).
     var cambiar = function (n) { return n.trim() && igual(n, viejo) ? final : n; };
-    var aplicar = function (t) { t.asignado = cambiar(t.asignado); t.pasos.forEach(function (x) { x.a = cambiar(x.a); }); };
+    var aplicar = function (t) { t.asignado = cambiar(t.asignado); t.reporta = cambiar(t.reporta); t.pasos.forEach(function (x) { x.a = cambiar(x.a); }); };
     tareas.forEach(aplicar);
     Object.keys(servidor).forEach(function (sid) { if (servidor[sid]) aplicar(servidor[sid]); });
     if (ui.resp.some(function (r) { return r !== '__none' && igual(r, viejo); })) { ui.resp = ui.resp.map(function (r) { return r !== '__none' && igual(r, viejo) ? final : r; }); guardarUI(); }
@@ -1320,6 +1320,18 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
       asegurarEnEquipo(v);
     });
 
+    // Quién reportó (pidió) la tarea
+    var inRep = el('input', { type: 'text', list: 'personas', maxlength: '60', placeholder: 'Quién pidió la tarea', 'aria-label': 'Reportado por', autocomplete: 'off' });
+    inRep.value = t.reporta;
+    var avRep = el('span', { class: 'av-slot' }, avatar(t.reporta, 'lg'));
+    inRep.addEventListener('change', function () {
+      var v = canonico(inRep.value, personas());
+      inRep.value = v;
+      cambio(function () { t.reporta = v; });
+      avRep.replaceChildren(avatar(v, 'lg'));
+      asegurarEnEquipo(v);
+    });
+
     var selPrio = el('select', { 'aria-label': 'Prioridad' },
       el('option', { value: 'alta', text: 'Alta' }), el('option', { value: 'media', text: 'Media' }), el('option', { value: 'baja', text: 'Baja' }));
     selPrio.value = t.prioridad;
@@ -1360,6 +1372,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
       seg,
       el('div', { class: 'campos' },
         el('div', { class: 'campo ancho' }, el('span', { text: 'Responsable' }), el('div', { class: 'con-av' }, avResp, inResp)),
+        el('div', { class: 'campo ancho' }, el('span', { text: 'Reportado por' }), el('div', { class: 'con-av' }, avRep, inRep)),
         campo('Prioridad', selPrio),
         campo('Proyecto', inProy),
         el('div', { class: 'campo ancho' }, el('span', { text: 'Fecha de entrega' }), inFecha, rap, txtPlazo)),
@@ -1680,11 +1693,11 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
 
     /* ---------- Hoja Tareas ---------- */
     var wt = wb.addWorksheet('Tareas', { views: [{ state: 'frozen', xSplit: 2, ySplit: 4, showGridLines: false }] });
-    [6, 54, 18, 11, 13, 13, 10, 12, 22, 24, 12, 12].forEach(function (w, i) { wt.getColumn(i + 1).width = w; });
-    xCelda(wt, 1, 1, 'Detalle de tareas', { font: { size: 18, bold: true, color: { argb: X.blanco } }, fill: X.navy, align: { indent: 1 } }, 1, 12);
+    [6, 54, 18, 11, 13, 13, 10, 12, 22, 22, 24, 12, 12].forEach(function (w, i) { wt.getColumn(i + 1).width = w; });
+    xCelda(wt, 1, 1, 'Detalle de tareas', { font: { size: 18, bold: true, color: { argb: X.blanco } }, fill: X.navy, align: { indent: 1 } }, 1, 13);
     wt.getRow(1).height = 34;
-    xCelda(wt, 2, 1, 'Tareas ordenadas por urgencia; las completadas aparecen al final. ' + filtros + '.', { font: { italic: true, color: { argb: X.gris } } }, 2, 12);
-    xCabecera(wt, 4, [{ c: 1, t: '#' }, { c: 2, t: 'Tarea', izq: true }, { c: 3, t: 'Proyecto' }, { c: 4, t: 'Prioridad' }, { c: 5, t: 'Estado' }, { c: 6, t: 'Fecha límite' }, { c: 7, t: 'Avance' }, { c: 8, t: 'Actividades' }, { c: 9, t: 'Responsable' }, { c: 10, t: 'Situación' }, { c: 11, t: 'Creada' }, { c: 12, t: 'Finalizada' }]);
+    xCelda(wt, 2, 1, 'Tareas ordenadas por urgencia; las completadas aparecen al final. ' + filtros + '.', { font: { italic: true, color: { argb: X.gris } } }, 2, 13);
+    xCabecera(wt, 4, [{ c: 1, t: '#' }, { c: 2, t: 'Tarea', izq: true }, { c: 3, t: 'Proyecto' }, { c: 4, t: 'Prioridad' }, { c: 5, t: 'Estado' }, { c: 6, t: 'Fecha límite' }, { c: 7, t: 'Avance' }, { c: 8, t: 'Actividades' }, { c: 9, t: 'Responsable' }, { c: 10, t: 'Reportado por' }, { c: 11, t: 'Situación' }, { c: 12, t: 'Creada' }, { c: 13, t: 'Finalizada' }]);
     wt.getRow(4).height = 26;
 
     // Urgencia: vencidas, luego prioridad, luego fecha de entrega y el orden del tablero; las completadas al final.
@@ -1705,7 +1718,7 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
         else if (d <= 2) { sit = 'Vence en ' + d + (d === 1 ? ' día' : ' días'); sitFont = { bold: true, color: { argb: X.naranja } }; }
         else { sit = 'En plazo'; sitFont = { color: { argb: X_ESTADO.hecho.color } }; }
       }
-      xFila(wt, f, 1, 12, [
+      xFila(wt, f, 1, 13, [
         { c: 1, v: i + 1, font: { color: { argb: X.gris } } },
         { c: 2, v: t.titulo, izq: true, font: { bold: true }, align: { wrapText: true } },
         { c: 3, v: t.proyecto.trim() || 'Sin proyecto', font: t.proyecto.trim() ? {} : { italic: true, color: { argb: X.tenue } }, align: { wrapText: true } },
@@ -1715,13 +1728,14 @@ td.c-tit .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
         { c: 7, v: avanceT, numFmt: '0%', font: typeof avanceT === 'string' ? { color: { argb: X.tenue } } : {} },
         { c: 8, v: n ? ok + ' de ' + n : '—', font: n ? {} : { color: { argb: X.tenue } } },
         { c: 9, v: t.asignado.trim() || 'Sin responsable', font: t.asignado.trim() ? {} : { italic: true, color: { argb: X.tenue } }, align: { wrapText: true } },
-        { c: 10, v: sit, font: sitFont, fill: sitFill },
-        { c: 11, v: t.creada ? new Date(t.creada + 'T00:00:00') : '', numFmt: 'dd/mm/yyyy', font: { color: { argb: X.gris } } },
-        { c: 12, v: t.estado === 'hecho' && t.terminada ? new Date(t.terminada + 'T00:00:00') : '', numFmt: 'dd/mm/yyyy', font: { color: { argb: X.gris } } }
+        { c: 10, v: t.reporta.trim() || '—', font: t.reporta.trim() ? {} : { color: { argb: X.tenue } }, align: { wrapText: true } },
+        { c: 11, v: sit, font: sitFont, fill: sitFill },
+        { c: 12, v: t.creada ? new Date(t.creada + 'T00:00:00') : '', numFmt: 'dd/mm/yyyy', font: { color: { argb: X.gris } } },
+        { c: 13, v: t.estado === 'hecho' && t.terminada ? new Date(t.terminada + 'T00:00:00') : '', numFmt: 'dd/mm/yyyy', font: { color: { argb: X.gris } } }
       ]);
       wt.getRow(f).height = Math.max(20, Math.ceil(t.titulo.length / 58) * 14 + 6);
     });
-    if (ordenadas.length) wt.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + ordenadas.length, column: 12 } };
+    if (ordenadas.length) wt.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + ordenadas.length, column: 13 } };
     wt.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '4:4' };
     return wb;
   }

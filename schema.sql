@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS tareas (
   pasos     TEXT    NOT NULL DEFAULT '[]',
   estado    TEXT    NOT NULL DEFAULT 'pendiente',
   asignado  TEXT    NOT NULL DEFAULT '',
+  reporta   TEXT    NOT NULL DEFAULT '',
   creada    TEXT    NOT NULL DEFAULT '',
   terminada TEXT    NOT NULL DEFAULT ''
 );

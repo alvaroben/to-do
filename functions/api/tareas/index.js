@@ -1,6 +1,6 @@
 // Colección de tareas.
 //   GET  /api/tareas   -> 200 [ tarea, ... ]            (ordenadas por "orden")
-//   POST /api/tareas   -> 201 tarea (Location: /api/tareas/:id)   cuerpo: { titulo, proyecto?, prioridad?, fecha?, estado?, asignado?, creada?, terminada?, pasos? }
+//   POST /api/tareas   -> 201 tarea (Location: /api/tareas/:id)   cuerpo: { titulo, proyecto?, prioridad?, fecha?, estado?, asignado?, reporta?, creada?, terminada?, pasos? }
 //                      creada: si no se envía, hoy. terminada: si la tarea nace 'hecho' y no se envía, hoy; si no está hecha, ''.
 //
 // Una tarea concreta: ver [id].js. Reordenar: ver orden.js.
@@ -28,8 +28,8 @@ export async function onRequestPost({ request, env }) {
 
   const fila = await env.DB
     .prepare(
-      `INSERT INTO tareas (orden, hecha, titulo, proyecto, prioridad, fecha, pasos, estado, asignado, creada, terminada)
-       VALUES ((SELECT COALESCE(MAX(orden), -1) + 1 FROM tareas), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO tareas (orden, hecha, titulo, proyecto, prioridad, fecha, pasos, estado, asignado, reporta, creada, terminada)
+       VALUES ((SELECT COALESCE(MAX(orden), -1) + 1 FROM tareas), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        RETURNING *`
     )
     .bind(
@@ -41,6 +41,7 @@ export async function onRequestPost({ request, env }) {
       JSON.stringify(datos.pasos),
       datos.estado,
       datos.asignado,
+      datos.reporta,
       creada,
       terminada
     )
